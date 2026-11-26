@@ -110,6 +110,12 @@ IO.register({
         if (d.player) delete st.participants[d.player];
         render();
       });
+      s.on('impact_updated', (d) => {
+        if (!st.op || d.roomId !== st.op.roomId) return;
+        st.op.impactTime = d.impactTime; st.op.impactLocked = true; st.alerted = {};
+        if (d.by !== me.player) toast(`${d.by || 'O criador'} enviou o 1º ataque: batida fixada às ${gameTime(d.impactTime)}. A sua hora de envio foi recalculada.`);
+        lastReport = ''; report(); render();
+      });
       s.on('operation_expired', () => { leaveOp(); toast('A operação expirou no servidor.'); });
       s.on('error_message', (e) => toast(`Servidor: ${e.message}`, true));
 
@@ -224,6 +230,10 @@ IO.register({
           const dur = m ? ((+(m[1] || 0)) * 86400 + (+m[2]) * 3600 + (+m[3]) * 60 + (+m[4])) * 1000 : travelMs;
           st.sent = true;
           st.hit = dur ? { travelMs: dur, sentAt: clickedAt, arrivalAt: clickedAt + dur } : st.hit;
+          // criador: o 1º ataque confirmado passa a ser o impacto da operação para todos
+          if (st.hit && st.op.creator === me.player && !st.op.impactLocked) {
+            st.socket.emit('set_impact', { roomId: st.op.roomId, impactTime: st.hit.arrivalAt });
+          }
           report(); render();
           toast(st.hit ? `Ataque registado: batida às ${gameTime(st.hit.arrivalAt)}.` : 'Ataque registado.');
         }
@@ -346,7 +356,7 @@ IO.register({
         html += `<div data-ac-me class="io-ac-me"></div>
           <h3>Operação ${esc(op.roomId)}</h3>
           <table><tr><th>Alvo</th><td>${esc(op.targetName || '')} (${esc(op.targetId)})</td></tr>
-          <tr><th>Impacto (hora do jogo)</th><td>${gameTime(op.impactTime)}</td></tr>
+          <tr><th>Impacto (hora do jogo)</th><td>${gameTime(op.impactTime)} ${op.impactLocked ? `<span class="ok">batida do 1º ataque de ${esc(op.creator || 'criador')}</span>` : '<span class="muted">previsto; fica fixo quando o criador enviar</span>'}</td></tr>
           <tr><th>Falta para o impacto</th><td class="big">${hms(left)}</td></tr>
           <tr><th>Membros na sala</th><td>${op.memberCount || 1}</td></tr></table>
           <h3>Participantes</h3>
