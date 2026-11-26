@@ -13,12 +13,12 @@
 // Os módulos são fixados por commit: o Tampermonkey guarda @require em cache,
 // e um link fixo garante que a versão baixada é exatamente a desta versão do carregador.
 // @require      https://cdn.socket.io/4.7.5/socket.io.min.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/core.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/modules/soldados-treino.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/modules/calculadora-marcha.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/modules/radar-mapa.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/modules/alianca-panorama.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/modules/ataque-coordenado.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/c1a0eb74686c6f9f1992653de8a2d6b3170bdc7c/src/core.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/c1a0eb74686c6f9f1992653de8a2d6b3170bdc7c/src/modules/soldados-treino.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/c1a0eb74686c6f9f1992653de8a2d6b3170bdc7c/src/modules/calculadora-marcha.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/c1a0eb74686c6f9f1992653de8a2d6b3170bdc7c/src/modules/radar-mapa.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/c1a0eb74686c6f9f1992653de8a2d6b3170bdc7c/src/modules/alianca-panorama.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/c1a0eb74686c6f9f1992653de8a2d6b3170bdc7c/src/modules/ataque-coordenado.js
 // ==/UserScript==
 
 (function () {
