@@ -134,7 +134,7 @@ IO.register({
     }
 
     function enterOp(d) {
-      st.op = d; st.sent = false; st.alerted = {};
+      st.op = d; st.sent = false; st.hit = null; st.alerted = {};
       if (!d.creator) st.op.creator = null;
       save();
       report();
@@ -184,6 +184,7 @@ IO.register({
       const p = {
         roomId: st.op.roomId, player: me.player, province: screen.province(), travelMs,
         sendAt: travelMs ? st.op.impactTime - travelMs : null, sent: st.sent,
+        arrivalAt: st.hit ? st.hit.arrivalAt : null, ...(st.hit && !travelMs ? { travelMs: st.hit.travelMs } : {}),
       };
       const sig = JSON.stringify(p);
       if (sig === lastReport) return;
@@ -196,7 +197,8 @@ IO.register({
     document.addEventListener('click', (e) => {
       const b = e.target.closest && e.target.closest('.actions button[name="move"]');
       if (!b || !st.op || screen.targetId() !== String(st.op.targetId)) return;
-      st.sent = true; report(); render();
+      const tr = screen.travelMs();
+      st.sent = true; st.hit = tr ? { travelMs: tr, sentAt: clock.now(), arrivalAt: clock.now() + tr } : st.hit; report(); render();
     }, true);
 
     // ---------- avisos ----------
@@ -319,12 +321,13 @@ IO.register({
           <tr><th>Falta para o impacto</th><td class="big">${hms(left)}</td></tr>
           <tr><th>Membros na sala</th><td>${op.memberCount || 1}</td></tr></table>
           <h3>Participantes</h3>
-          <table><tr><th>Jogador</th><th>Província</th><th>Marcha</th><th>Enviar às</th><th>Estado</th></tr>
+          <table><tr><th>Jogador</th><th>Província</th><th>Marcha</th><th>Enviar às</th><th>Batida</th><th>Estado</th></tr>
           ${Object.values(st.participants).map((p) => `<tr><td>${esc(p.player)}</td><td>${esc(p.province || '')}</td>
             <td>${p.travelMs ? hms(p.travelMs) : '<span class="muted">—</span>'}</td>
             <td>${p.sendAt ? gameTime(p.sendAt) : '<span class="muted">abra a tela de ataque</span>'}</td>
+            <td>${p.arrivalAt ? `<b>${gameTime(p.arrivalAt)}</b> <span class="muted">(${p.arrivalAt - st.op.impactTime >= 0 ? '+' : '-'}${hms(Math.abs(p.arrivalAt - st.op.impactTime))})</span>` : '<span class="muted">—</span>'}</td>
             <td>${p.sent ? '<span class="ok">enviado</span>' : (p.sendAt && p.sendAt < clock.now() ? '<span class="bad">atrasado</span>' : 'à espera')}</td></tr>`).join('')
-            || '<tr><td colspan="5" class="muted">Sem dados ainda.</td></tr>'}
+            || '<tr><td colspan="6" class="muted">Sem dados ainda.</td></tr>'}
           </table>
           ${st.allianceSupport ? '' : '<p class="muted">A lista completa de participantes depende da extensão de aliança no servidor.</p>'}
           <button type="button" data-ac="leave">Sair da operação</button>`;

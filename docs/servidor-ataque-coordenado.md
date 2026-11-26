@@ -11,7 +11,7 @@ precisa de tratar os eventos abaixo. Sem eles, o módulo continua a funcionar pa
 |---|---|---|
 | `alliance_hello` | `{ allianceId, realm, player }` | Guardar no socket; `socket.join('ally:'+realm+':'+allianceId)`; emitir `alliance_state` para esse grupo |
 | `create_operation` | campos atuais + `allianceId, realm, creator` | Guardar `allianceId/realm/creator` na operação; depois emitir `alliance_state` |
-| `participant_update` | `{ roomId, player, province, travelMs, sendAt, sent }` | Guardar em `op.participants[player]`; reenviar `participant_update` para a sala |
+| `participant_update` | `{ roomId, player, province, travelMs, sendAt, sent, arrivalAt }` | Guardar em `op.participants[player]`; reenviar `participant_update` para a sala |
 | `join_operation` | `{ roomId }` | Como hoje; além disso, enviar ao socket que entrou `participants` |
 | `leave_operation` | `{ roomId, player }` | Como hoje; remover o participante; incluir `player` em `member_left` |
 
