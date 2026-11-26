@@ -149,8 +149,11 @@ IO.register({
     function createOp() {
       if (!screen.open() || !screen.targetId()) return toast('Abra a tela de ataque do alvo primeiro (Centro de Comando › Atacar).', true);
       const val = (panelEl() && panelEl().querySelector('[data-ac=impact]') || {}).value || '';
-      const impactTime = parseImpact(val);
-      if (!impactTime) return toast('Indique o horário de impacto (HH:MM:SS do servidor) ou "+minutos".', true);
+      const travel = screen.travelMs();
+      const plus = /^\s*\+/.test(val);
+      if (plus && (!screen.hasTroops() || !travel)) return toast('Para usar +minutos, selecione primeiro as tropas: o tempo de ida delas entra no cálculo da batida.', true);
+      const impactTime = parseImpact(val, travel);
+      if (!impactTime) return toast('Indique a hora da batida (HH:MM:SS do jogo) ou "+minutos" até o seu ataque sair.', true);
       if (impactTime <= clock.now() + 60000) return toast('O impacto tem de ser pelo menos 1 minuto no futuro.', true);
       st.socket.emit('create_operation', {
         targetId: screen.targetId(), targetName: screen.targetName(), impactTime, attackType: 0,
@@ -158,11 +161,12 @@ IO.register({
       });
     }
 
-    // "21:45:00" (hora do servidor do jogo) ou "+15" (minutos a partir de agora)
-    function parseImpact(v) {
+    // "21:45:00" = hora da batida (relógio do jogo)
+    // "+15" = o ataque de quem cria sai daqui a 15 min; batida = saída + tempo de ida
+    function parseImpact(v, travelMs) {
       v = String(v).trim();
       const plus = v.match(/^\+\s*(\d+(?:[.,]\d+)?)$/);
-      if (plus) return Math.round(clock.now() + parseFloat(plus[1].replace(',', '.')) * 60000);
+      if (plus) return Math.round(clock.now() + parseFloat(plus[1].replace(',', '.')) * 60000 + (travelMs || 0));
       const m = v.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
       if (!m) return null;
       // o relógio do jogo pode estar noutro fuso: calcula pela diferença face ao relógio do jogo
@@ -198,8 +202,33 @@ IO.register({
       const b = e.target.closest && e.target.closest('.actions button[name="move"]');
       if (!b || !st.op || screen.targetId() !== String(st.op.targetId)) return;
       const tr = screen.travelMs();
-      st.sent = true; st.hit = tr ? { travelMs: tr, sentAt: clock.now(), arrivalAt: clock.now() + tr } : st.hit; report(); render();
+      const clickedAt = clock.now();
+      watchConfirmation(clickedAt, tr);
     }, true);
+
+    // O jogo fecha o Centro de Comando e abre "As minhas missões" com
+    // "A ordem de ataque foi aceite" e "vai chegar ao inimigo em HH:MM:SS".
+    // Só marca como enviado quando essa confirmação aparece; a batida vem dela
+    // (já inclui o coeficiente de velocidade), com o tempo de ida como recurso.
+    function watchConfirmation(clickedAt, travelMs) {
+      const t0 = Date.now();
+      const read = () => [...document.querySelectorAll('.messageboxClass')].map((b) => b.textContent).join(' ').replace(/\s+/g, ' ');
+      const before = read(); // uma janela de missões antiga não pode contar como confirmação nova
+      const iv = setInterval(() => {
+        const txt = read();
+        const ok = txt !== before && /ordem de ataque foi aceit/i.test(txt);
+        if (ok || Date.now() - t0 > 20000) {
+          clearInterval(iv);
+          if (!ok) { toast('Não vi a confirmação do jogo; o ataque não foi marcado como enviado.', true); return; }
+          const m = txt.match(/chegar ao inimigo em\s*(?:(\d+)\s*Dias?\s*)?(\d+):(\d{2}):(\d{2})/i);
+          const dur = m ? ((+(m[1] || 0)) * 86400 + (+m[2]) * 3600 + (+m[3]) * 60 + (+m[4])) * 1000 : travelMs;
+          st.sent = true;
+          st.hit = dur ? { travelMs: dur, sentAt: clickedAt, arrivalAt: clickedAt + dur } : st.hit;
+          report(); render();
+          toast(st.hit ? `Ataque registado: batida às ${gameTime(st.hit.arrivalAt)}.` : 'Ataque registado.');
+        }
+      }, 300);
+    }
 
     // ---------- avisos ----------
     let audio = null;
@@ -334,7 +363,7 @@ IO.register({
       } else {
         html += `<h3>Nova operação</h3>
           <p>Escolha o alvo nesta tela e defina o horário de impacto:</p>
-          <p><input data-ac="impact" value="${esc(keepImpact)}" size="10"> <span class="muted">HH:MM:SS do jogo, ou +minutos (ex.: +15)</span>
+          <p><input data-ac="impact" value="${esc(keepImpact)}" size="10"> <span class="muted">hora da batida (HH:MM:SS do jogo) ou +minutos até o seu ataque sair (ex.: +15)</span>
           <button type="button" data-ac="create">Criar operação</button></p>
           <h3>Entrar por código</h3>
           <p><input data-ac="code" value="${esc(keepCode)}" placeholder="OP-XXXXXX" size="12"> <button type="button" data-ac="join">Entrar</button></p>`;
@@ -375,10 +404,11 @@ IO.register({
       hud.classList.toggle('now', left != null && left <= 0 && left > -10000 && !st.sent);
       const li = (ok, t) => `<li class="${ok ? 'ok' : 'bad'}">${ok ? '✔' : '✘'} ${t}</li>`;
       hud.innerHTML = `<b>⚔ ${esc(st.op.roomId)}</b> · ${esc(st.op.targetName || st.op.targetId)}<br>
-        ${st.sent ? '<span style="color:#7ee08a">Ataque enviado ✔</span>'
+        ${st.sent ? `<span style="color:#7ee08a">Ataque enviado ✔</span>${st.hit ? `<br>Batida às <b>${gameTime(st.hit.arrivalAt)}</b> <span class="muted">(${st.hit.arrivalAt - st.op.impactTime >= 0 ? '+' : '-'}${hms(Math.abs(st.hit.arrivalAt - st.op.impactTime))} do impacto)</span>` : ''}
+            <br><button type="button" data-ac="again">Enviar outro ataque</button>`
           : left == null ? '<span class="muted">Abra a tela de ataque do alvo para ver a sua hora de envio.</span>'
           : `Envie às <b>${gameTime(sendAt)}</b><div class="big">${left > 0 ? hms(left) : 'ENVIE AGORA'}</div>`}
-        <ul>${li(c.screen, 'Tela de ataque aberta')}${li(c.target, 'Alvo correto')}${li(c.troops, 'Tropas selecionadas')}${li(c.time, 'Ainda dá tempo')}</ul>`;
+        ${st.sent ? '' : `<ul>${li(c.screen, 'Tela de ataque aberta')}${li(c.target, 'Alvo correto')}${li(c.troops, 'Tropas selecionadas')}${li(c.time, 'Ainda dá tempo')}</ul>`}`;
 
       // avisos sonoros a 30 s, 10 s e na hora (apenas avisam; não clicam em nada)
       if (left != null && !st.sent) {
@@ -392,11 +422,12 @@ IO.register({
 
     document.addEventListener('click', (e) => {
       const t = e.target;
-      if (!t.closest || !t.closest('.io-ac')) return;
+      if (!t.closest || !t.closest('.io-ac, #io-ac-hud')) return;
       const act = t.getAttribute('data-ac');
       if (act === 'create') createOp();
       else if (act === 'join') { const v = (panelEl().querySelector('[data-ac=code]').value || '').trim().toUpperCase(); if (v) st.socket.emit('join_operation', { roomId: v }); }
       else if (act === 'leave') leaveOp();
+      else if (act === 'again') { st.sent = false; st.alerted = {}; report(); render(); }
       const go = t.getAttribute('data-ac-go');
       if (go) { if (st.op && st.op.roomId !== go) leaveOp(); st.socket.emit('join_operation', { roomId: go }); }
     });
