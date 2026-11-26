@@ -319,7 +319,7 @@ IO.register({
       if (!wrap || wrap.querySelector('.io-ac-section')) return;
       const sec = document.createElement('div');
       sec.className = 'io-ac-section';
-      sec.innerHTML = `<label class="io-ac-toggle"><input type="checkbox" ${isOpen() || st.op ? 'checked' : ''}> ⚔ ${TAB_TITLE}${st.op ? ` <b>(${esc(st.op.roomId)})</b>` : ''}</label>
+      sec.innerHTML = `<label class="io-ac-toggle"><input type="checkbox" ${isOpen() || st.op ? 'checked' : ''}> ⚔ ${TAB_TITLE} <b data-ac-title></b></label>
         <div class="io-ac" data-ac-panel style="display:${isOpen() || st.op ? 'block' : 'none'}"></div>`;
       const cb = sec.querySelector('input');
       cb.addEventListener('change', () => {
@@ -363,7 +363,10 @@ IO.register({
           <tr><th>Impacto (hora do jogo)</th><td>${gameTime(op.impactTime)} ${op.impactLocked ? `<span class="ok">batida do 1º ataque de ${esc(op.creator || 'criador')}</span>` : '<span class="muted">previsto; fica fixo quando o criador enviar</span>'}</td></tr>
           ${op.departAt ? `<tr><th>Saída do ataque de ${esc(op.creator || 'criador')}</th><td><b>${gameTime(op.departAt)}</b>${op.creatorTravelMs ? ` · tempo de ida ${hms(op.creatorTravelMs)}` : ''}
             <span class="muted">${op.impactLocked ? '(enviado)' : '(previsto)'} · quem tem o mesmo tempo de ida envia junto</span></td></tr>` : ''}
-          <tr><th>Falta para o impacto</th><td class="big">${hms(left)}</td></tr>
+          ${op.departAt && !op.impactLocked && op.departAt > clock.now()
+            ? `<tr><th>Falta para sair o 1º ataque</th><td class="big">${hms(op.departAt - clock.now())}</td></tr>
+               <tr><th>Falta para o impacto</th><td>${hms(left)}</td></tr>`
+            : `<tr><th>Falta para o impacto</th><td class="big">${hms(left)}</td></tr>`}
           <tr><th>Membros na sala</th><td>${op.memberCount || 1}</td></tr></table>
           <h3>Participantes</h3>
           <table><tr><th>Jogador</th><th>Província</th><th>Marcha</th><th>Enviar às</th><th>Batida</th><th>Estado</th></tr>
@@ -434,7 +437,10 @@ IO.register({
       }
     }
 
-    function render() { renderPanel(); renderHud(); }
+    function render() {
+      document.querySelectorAll('[data-ac-title]').forEach((t) => { t.textContent = st.op ? `(${st.op.roomId})` : ''; });
+      renderPanel(); renderHud();
+    }
 
     document.addEventListener('click', (e) => {
       const t = e.target;
