@@ -6,7 +6,7 @@ IO.register({
   init(IO) {
     const { esc, sleep } = IO.utils;
     const SERVER_URL = 'https://contra-ataque-io.onrender.com';
-    const TAB_TITLE = 'Ataque coordenado';
+    const TAB_TITLE = 'Coordenar ataque com a aliança';
     const STATE_KEY = 'io_ac_state';
 
     if (typeof window.io !== 'function') {
@@ -238,7 +238,13 @@ IO.register({
 
     // ---------- UI: aba no Centro de Comando ----------
     IO.ui.injectStyles('io-ac-css', `
-      .io-ac { padding: 10px; font-size: 12px; }
+      .io-ac-section { margin: 6px 0; padding: 6px 10px; border: 1px solid rgba(120,90,40,.5); border-radius: 4px; background: rgba(255,250,235,.6); }
+      .io-ac-toggle { cursor: pointer; font-weight: bold; }
+      .io-ac { padding: 6px 0 0; font-size: 12px; }
+      .io-ac-me { margin: 6px 0; padding: 6px 10px; background: rgba(20,18,14,.9); color: #f3e7c9; border-radius: 4px; }
+      .io-ac-me.now { box-shadow: 0 0 10px #ff5252; }
+      .io-ac-me .big { color: #ffd27a; } .io-ac-me ul { list-style: none; margin: 4px 0 0; padding: 0; }
+      .io-ac-me li.ok { color: #7ee08a; } .io-ac-me li.bad { color: #ff8a80; }
       .io-ac h3 { margin: 8px 0 6px; font-size: 13px; }
       .io-ac table { width: 100%; border-collapse: collapse; margin: 4px 0 8px; }
       .io-ac th, .io-ac td { padding: 3px 6px; border-bottom: 1px solid rgba(0,0,0,.15); text-align: left; }
@@ -259,32 +265,27 @@ IO.register({
 
     const panelEl = () => document.querySelector('.io-ac[data-ac-panel]');
 
-    function ocWindow() {
-      for (const f of document.querySelectorAll('form[id^="window_info"]')) {
-        const fn = f.elements && f.elements.window_caller_function;
-        if (fn && fn.value === 'viewOperationCenter') return document.getElementById('messagebox' + f.id.replace('window_info', ''));
-      }
-      return null;
-    }
-
-    function placeTab() {
-      const box = ocWindow();
-      const ul = box && box.querySelector(':scope > ul.tabstrip');
-      if (!ul || ul.querySelector('li.io-ac-tab')) return;
-      const last = ul.querySelector('li.last');
-      if (last) last.classList.remove('last');
-      const li = document.createElement('li');
-      li.className = 'io-ac-tab last';
-      li.innerHTML = `<a href="javascript:;" title="${TAB_TITLE}"><span>${TAB_TITLE}</span></a>`;
-      li.querySelector('a').addEventListener('click', () => {
-        ul.querySelectorAll('li').forEach((x) => x.classList.remove('active', 'postactive'));
-        li.classList.add('active');
-        const content = box.querySelector(':scope > .tabstrip-content');
-        if (content) content.innerHTML = '<div class="io-ac" data-ac-panel></div>';
+    // Seção recolhível dentro da aba Atacar do Centro de Comando.
+    const OPEN_KEY = 'io_ac_open';
+    const isOpen = () => { try { return localStorage.getItem(OPEN_KEY) === '1'; } catch (e) { return false; } };
+    function placeSection() {
+      const form = document.getElementById('sendAttackForm');
+      const wrap = form && (form.closest('.attack-army-wrapper') || form.parentElement);
+      if (!wrap || wrap.querySelector('.io-ac-section')) return;
+      const sec = document.createElement('div');
+      sec.className = 'io-ac-section';
+      sec.innerHTML = `<label class="io-ac-toggle"><input type="checkbox" ${isOpen() || st.op ? 'checked' : ''}> ⚔ ${TAB_TITLE}${st.op ? ` <b>(${esc(st.op.roomId)})</b>` : ''}</label>
+        <div class="io-ac" data-ac-panel style="display:${isOpen() || st.op ? 'block' : 'none'}"></div>`;
+      const cb = sec.querySelector('input');
+      cb.addEventListener('change', () => {
+        try { localStorage.setItem(OPEN_KEY, cb.checked ? '1' : '0'); } catch (e) { /* ignorado */ }
+        sec.querySelector('[data-ac-panel]').style.display = cb.checked ? 'block' : 'none';
         render();
       });
-      ul.appendChild(li);
+      wrap.insertBefore(sec, form);
+      render();
     }
+    const panelVisible = () => { const p = panelEl(); return !!p && p.style.display !== 'none' && p.isConnected; };
 
     function conditions() {
       const op = st.op;
@@ -311,7 +312,8 @@ IO.register({
       if (st.op) {
         const op = st.op;
         const left = op.impactTime - clock.now();
-        html += `<h3>Operação ${esc(op.roomId)}</h3>
+        html += `<div data-ac-me class="io-ac-me"></div>
+          <h3>Operação ${esc(op.roomId)}</h3>
           <table><tr><th>Alvo</th><td>${esc(op.targetName || '')} (${esc(op.targetId)})</td></tr>
           <tr><th>Impacto (hora do jogo)</th><td>${gameTime(op.impactTime)}</td></tr>
           <tr><th>Falta para o impacto</th><td class="big">${hms(left)}</td></tr>
@@ -328,7 +330,7 @@ IO.register({
           <button type="button" data-ac="leave">Sair da operação</button>`;
       } else {
         html += `<h3>Nova operação</h3>
-          <p>Abra a tela de ataque do alvo (aba <b>Atacar</b>) e defina o horário de impacto:</p>
+          <p>Escolha o alvo nesta tela e defina o horário de impacto:</p>
           <p><input data-ac="impact" value="${esc(keepImpact)}" size="10"> <span class="muted">HH:MM:SS do jogo, ou +minutos (ex.: +15)</span>
           <button type="button" data-ac="create">Criar operação</button></p>
           <h3>Entrar por código</h3>
@@ -354,7 +356,9 @@ IO.register({
     function renderHud() {
       let hud = document.getElementById('io-ac-hud');
       if (!st.op) { if (hud) hud.remove(); return; }
-      if (!hud) { hud = document.createElement('div'); hud.id = 'io-ac-hud'; document.body.appendChild(hud); }
+      // Com a seção aberta na aba Atacar, o estado aparece dentro dela; fora dela, num painel flutuante.
+      const inline = panelVisible() && panelEl().querySelector('[data-ac-me]');
+      if (inline) { if (hud) hud.remove(); hud = inline; } else if (!hud) { hud = document.createElement('div'); hud.id = 'io-ac-hud'; document.body.appendChild(hud); }
       const c = conditions();
       const travel = c.target ? screen.travelMs() : null;
       const sendAt = travel ? st.op.impactTime - travel : null;
@@ -391,7 +395,7 @@ IO.register({
     // ---------- ciclo ----------
     let tick = 0;
     setInterval(() => {
-      placeTab();
+      placeSection();
       if (st.op && st.op.impactTime < clock.now() - 60000) leaveOp();
       renderHud();
       if (++tick % 4 === 0) { report(); { const a = document.activeElement; if (!(a && a.tagName === 'INPUT' && a.closest('.io-ac'))) renderPanel(); } }
