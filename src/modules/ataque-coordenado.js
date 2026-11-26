@@ -350,7 +350,13 @@ IO.register({
               || '<tr><td colspan="6" class="muted">Nenhuma operação aberta.</td></tr>'}</table>`;
         }
       }
+      // só reescreve se mudou; a área da contagem é preservada para não piscar
+      if (el._acHtml === html) return;
+      const keepMe = el.querySelector("[data-ac-me]");
+      el._acHtml = html;
       el.innerHTML = html;
+      const newMe = el.querySelector("[data-ac-me]");
+      if (keepMe && newMe) newMe.replaceWith(keepMe); else if (newMe) renderHud();
     }
 
     function renderHud() {
