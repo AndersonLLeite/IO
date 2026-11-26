@@ -113,6 +113,8 @@ IO.register({
       s.on('impact_updated', (d) => {
         if (!st.op || d.roomId !== st.op.roomId) return;
         st.op.impactTime = d.impactTime; st.op.impactLocked = true; st.alerted = {};
+        if (d.departAt) st.op.departAt = d.departAt;
+        if (d.creatorTravelMs) st.op.creatorTravelMs = d.creatorTravelMs;
         if (d.by !== me.player) toast(`${d.by || 'O criador'} enviou o 1º ataque: batida fixada às ${gameTime(d.impactTime)}. A sua hora de envio foi recalculada.`);
         lastReport = ''; report(); render();
       });
@@ -164,6 +166,8 @@ IO.register({
       st.socket.emit('create_operation', {
         targetId: screen.targetId(), targetName: screen.targetName(), impactTime, attackType: 0,
         allianceId: me.allianceId, realm: me.realm, creator: me.player,
+        // saída do ataque do criador: serve de referência para quem tem o mesmo tempo de ida
+        departAt: travel ? impactTime - travel : null, creatorTravelMs: travel || null,
       });
     }
 
@@ -232,7 +236,7 @@ IO.register({
           st.hit = dur ? { travelMs: dur, sentAt: clickedAt, arrivalAt: clickedAt + dur } : st.hit;
           // criador: o 1º ataque confirmado passa a ser o impacto da operação para todos
           if (st.hit && st.op.creator === me.player && !st.op.impactLocked) {
-            st.socket.emit('set_impact', { roomId: st.op.roomId, impactTime: st.hit.arrivalAt });
+            st.socket.emit('set_impact', { roomId: st.op.roomId, impactTime: st.hit.arrivalAt, departAt: st.hit.sentAt, travelMs: st.hit.travelMs });
           }
           report(); render();
           toast(st.hit ? `Ataque registado: batida às ${gameTime(st.hit.arrivalAt)}.` : 'Ataque registado.');
@@ -357,6 +361,8 @@ IO.register({
           <h3>Operação ${esc(op.roomId)}</h3>
           <table><tr><th>Alvo</th><td>${esc(op.targetName || '')} (${esc(op.targetId)})</td></tr>
           <tr><th>Impacto (hora do jogo)</th><td>${gameTime(op.impactTime)} ${op.impactLocked ? `<span class="ok">batida do 1º ataque de ${esc(op.creator || 'criador')}</span>` : '<span class="muted">previsto; fica fixo quando o criador enviar</span>'}</td></tr>
+          ${op.departAt ? `<tr><th>Saída do ataque de ${esc(op.creator || 'criador')}</th><td><b>${gameTime(op.departAt)}</b>${op.creatorTravelMs ? ` · tempo de ida ${hms(op.creatorTravelMs)}` : ''}
+            <span class="muted">${op.impactLocked ? '(enviado)' : '(previsto)'} · quem tem o mesmo tempo de ida envia junto</span></td></tr>` : ''}
           <tr><th>Falta para o impacto</th><td class="big">${hms(left)}</td></tr>
           <tr><th>Membros na sala</th><td>${op.memberCount || 1}</td></tr></table>
           <h3>Participantes</h3>
@@ -417,7 +423,7 @@ IO.register({
         ${st.sent ? `<span style="color:#7ee08a">Ataque enviado ✔</span>${st.hit ? `<br>Batida às <b>${gameTime(st.hit.arrivalAt)}</b> <span class="muted">(${st.hit.arrivalAt - st.op.impactTime >= 0 ? '+' : '-'}${hms(Math.abs(st.hit.arrivalAt - st.op.impactTime))} do impacto)</span>` : ''}
             <br><button type="button" data-ac="again">Enviar outro ataque</button>`
           : left == null ? '<span class="muted">Abra a tela de ataque do alvo para ver a sua hora de envio.</span>'
-          : `Envie às <b>${gameTime(sendAt)}</b><div class="big">${left > 0 ? hms(left) : 'ENVIE AGORA'}</div>`}
+          : `${st.op.creatorTravelMs && Math.abs(travel - st.op.creatorTravelMs) <= 1000 && st.op.creator !== me.player ? `<span style="color:#7ee08a">Mesmo tempo de ida de ${esc(st.op.creator)}: envie junto com ele.</span><br>` : ''}Envie às <b>${gameTime(sendAt)}</b><div class="big">${left > 0 ? hms(left) : 'ENVIE AGORA'}</div>`}
         ${st.sent ? '' : `<ul>${li(c.screen, 'Tela de ataque aberta')}${li(c.target, 'Alvo correto')}${li(c.troops, 'Tropas selecionadas')}${li(c.time, 'Ainda dá tempo')}</ul>`}`;
 
       // avisos sonoros a 30 s, 10 s e na hora (apenas avisam; não clicam em nada)
