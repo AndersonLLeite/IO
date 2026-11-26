@@ -240,7 +240,20 @@ IO.register({
           }
           report(); render();
           toast(st.hit ? `Ataque registado: batida às ${gameTime(st.hit.arrivalAt)}.` : 'Ataque registado.');
+          reopenAttackTab();
         }
+      }, 300);
+    }
+
+    // Depois do envio o jogo fecha o Centro de Comando; reabre-o na aba Atacar
+    // (só abre a tela, não envia nada) para a seção voltar a mostrar a operação.
+    function reopenAttackTab() {
+      try { window.do_action(7); } catch (e) { return; }
+      const t0 = Date.now();
+      const iv = setInterval(() => {
+        const a = [...document.querySelectorAll('ul.tabstrip a')].find((x) => /viewOperationCenter\(\d+,\{'tab':2\}\)/.test(x.getAttribute('onclick') || ''));
+        if (a) { clearInterval(iv); if (!document.getElementById('sendAttackForm')) a.click(); }
+        else if (Date.now() - t0 > 10000) clearInterval(iv);
       }, 300);
     }
 
@@ -415,7 +428,10 @@ IO.register({
       if (!st.op) { if (hud) hud.remove(); return; }
       // Com a seção aberta na aba Atacar, o estado aparece dentro dela; fora dela, num painel flutuante.
       const inline = panelVisible() && panelEl().querySelector('[data-ac-me]');
-      if (inline) { if (hud) hud.remove(); hud = inline; } else if (!hud) { hud = document.createElement('div'); hud.id = 'io-ac-hud'; document.body.appendChild(hud); }
+      // sem painel flutuante: o estado só aparece dentro da seção da aba Atacar
+      if (hud) hud.remove();
+      if (!inline) return;
+      hud = inline;
       const c = conditions();
       const travel = c.target ? screen.travelMs() : null;
       const sendAt = travel ? st.op.impactTime - travel : null;
