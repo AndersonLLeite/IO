@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Imperia Suite
 // @namespace    imperia-scripts
-// @version      2.13.1
-// @description  Carregador das ferramentas do Imperia Online (resumo de treinos, calculadora de marcha, radar do mapa e panorama da aliança).
+// @version      2.14.0
+// @description  Carregador das ferramentas do Imperia Online (resumo de treinos, calculadora de marcha, radar do mapa, panorama da aliança e ataque coordenado).
 // @author       AndersonLLeite
 // @match        https://*.imperiaonline.org/imperia/game_v5/game/*
 // @grant        none
@@ -12,11 +12,13 @@
 // @updateURL    https://raw.githubusercontent.com/AndersonLLeite/IO/main/imperia.user.js
 // Os módulos são fixados por commit: o Tampermonkey guarda @require em cache,
 // e um link fixo garante que a versão baixada é exatamente a desta versão do carregador.
+// @require      https://cdn.socket.io/4.7.5/socket.io.min.js
 // @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/core.js
 // @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/modules/soldados-treino.js
 // @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/modules/calculadora-marcha.js
 // @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/modules/radar-mapa.js
 // @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/modules/alianca-panorama.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/9e6a389c0a6122b80fe0a590277db9cc555bc58d/src/modules/ataque-coordenado.js
 // ==/UserScript==
 
 (function () {

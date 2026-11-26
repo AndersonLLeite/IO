@@ -1,0 +1,402 @@
+// Ataque Coordenado — sincroniza o horário de impacto entre aliados.
+// Só COORDENA: mostra a cada jogador quando deve enviar e avisa na hora.
+// O clique em "Atacar" é sempre do jogador; o módulo nunca envia ataques.
+IO.register({
+  id: 'ataque-coordenado',
+  init(IO) {
+    const { esc, sleep } = IO.utils;
+    const SERVER_URL = 'https://contra-ataque-io.onrender.com';
+    const TAB_TITLE = 'Ataque coordenado';
+    const STATE_KEY = 'io_ac_state';
+
+    if (typeof window.io !== 'function') {
+      console.warn('[Ataque Coordenado] socket.io não carregou; módulo desativado.');
+      return;
+    }
+
+    // ---------- identidade (jogador, aliança, reino) ----------
+    const me = { player: window.playerName || '?', allianceId: null, realm: null };
+    async function loadIdentity() {
+      try {
+        const x = await IO.game.xajaxRaw('allianceTabs', ['N97', 'Bfalse', 'N1']);
+        const a = x.match(/report-abuse-ally-(\d+)/);
+        const r = x.match(/snaps_web\/r(\d+)\//);
+        me.allianceId = a ? a[1] : null;
+        me.realm = r ? r[1] : null;
+      } catch (e) { /* sem aliança ou erro de rede */ }
+    }
+
+    // ---------- sincronização de relógio com o servidor ----------
+    const clock = {
+      offset: 0, accuracy: Infinity,
+      now() { return Date.now() + this.offset; },
+      one(socket) {
+        return new Promise((resolve) => {
+          const t0 = Date.now();
+          const t = setTimeout(() => resolve(null), 5000);
+          socket.emit('time_sync_request', { t0 });
+          socket.once('time_sync_response', (d) => {
+            clearTimeout(t);
+            const t3 = Date.now();
+            resolve({ rtt: (t3 - d.t0) - (d.t2 - d.t1), offset: ((d.t1 - d.t0) + (d.t2 - t3)) / 2 });
+          });
+        });
+      },
+      async calibrate(socket, rounds = 5) {
+        const s = [];
+        for (let i = 0; i < rounds; i++) { const r = await this.one(socket); if (r) s.push(r); await sleep(200); }
+        if (!s.length) return;
+        s.sort((a, b) => a.rtt - b.rtt);
+        const best = s.slice(0, Math.max(1, Math.ceil(s.length * 0.6)));
+        this.offset = best.reduce((t, x) => t + x.offset, 0) / best.length;
+        this.accuracy = Math.max(...best.map((x) => x.rtt)) / 2;
+      },
+    };
+
+    // ---------- leitura da tela de ataque (só leitura) ----------
+    const screen = {
+      open: () => !!document.getElementById('sendAttackForm'),
+      targetId: () => { const e = document.getElementById('checkMe'); return e ? String(e.value) : null; },
+      targetName: () => { const e = document.getElementById('inpime'); return e ? e.value : null; },
+      travelMs() {
+        for (const td of document.querySelectorAll('td.info-head')) {
+          if (!/Tempo de ida/i.test(td.textContent)) continue;
+          const m = td.nextElementSibling && td.nextElementSibling.textContent.match(/(\d+):(\d+):(\d+)/);
+          if (m) return ((+m[1]) * 3600 + (+m[2]) * 60 + (+m[3])) * 1000;
+        }
+        return null;
+      },
+      hasTroops() {
+        return [...document.querySelectorAll('#sendAttackForm input[name^="M_"]')].some((e) => parseInt(e.value, 10) > 0);
+      },
+      province() { const a = document.querySelector('#cycle-provinces .province-name, #province-name'); return a ? a.textContent.trim() : ''; },
+    };
+
+    // ---------- estado ----------
+    const st = {
+      socket: null, connected: false, allianceSupport: false,
+      op: null,            // { roomId, targetId, targetName, impactTime, memberCount, creator }
+      participants: {},    // player -> { player, province, travelMs, sendAt, sent, updated }
+      allianceOps: [],     // operações abertas da aliança
+      allianceOnline: [],  // jogadores da aliança com o módulo ativo
+      sent: false, alerted: {},
+    };
+    const save = () => { try { localStorage.setItem(STATE_KEY, JSON.stringify(st.op ? { roomId: st.op.roomId, impactTime: st.op.impactTime } : {})); } catch (e) { /* ignorado */ } };
+    const saved = () => { try { return JSON.parse(localStorage.getItem(STATE_KEY) || '{}'); } catch (e) { return {}; } };
+
+    // ---------- servidor ----------
+    function connect() {
+      const s = window.io(SERVER_URL, { transports: ['polling', 'websocket'], reconnection: true, reconnectionDelay: 2000 });
+      st.socket = s;
+      s.on('connect', async () => {
+        st.connected = true;
+        await clock.calibrate(s, 5);
+        await loadIdentity();
+        if (me.allianceId) s.emit('alliance_hello', { allianceId: me.allianceId, realm: me.realm, player: me.player });
+        const prev = saved();
+        if (prev.roomId && prev.impactTime > clock.now()) s.emit('join_operation', { roomId: prev.roomId });
+        render();
+      });
+      s.on('disconnect', () => { st.connected = false; render(); });
+      setInterval(() => { if (st.connected) clock.calibrate(s, 3); }, 120000);
+
+      // protocolo original
+      s.on('operation_created', (d) => enterOp(d));
+      s.on('operation_joined', (d) => enterOp(d));
+      s.on('member_joined', (d) => { if (st.op) { st.op.memberCount = d.memberCount; render(); } });
+      s.on('member_left', (d) => {
+        if (!st.op) return;
+        st.op.memberCount = d.memberCount;
+        if (d.player) delete st.participants[d.player];
+        render();
+      });
+      s.on('operation_expired', () => { leaveOp(); toast('A operação expirou no servidor.'); });
+      s.on('error_message', (e) => toast(`Servidor: ${e.message}`, true));
+
+      // extensão de aliança (ver docs/servidor-ataque-coordenado.md)
+      s.on('alliance_state', (d) => {
+        st.allianceSupport = true;
+        st.allianceOps = d.operations || [];
+        st.allianceOnline = d.online || [];
+        render();
+      });
+      s.on('participant_update', (p) => {
+        if (!st.op || p.roomId !== st.op.roomId) return;
+        st.participants[p.player] = { ...p, updated: Date.now() };
+        render();
+      });
+      s.on('participants', (d) => {
+        if (!st.op || d.roomId !== st.op.roomId) return;
+        st.participants = {};
+        (d.list || []).forEach((p) => { st.participants[p.player] = p; });
+        render();
+      });
+    }
+
+    function enterOp(d) {
+      st.op = d; st.sent = false; st.alerted = {};
+      if (!d.creator) st.op.creator = null;
+      save();
+      report();
+      render();
+    }
+
+    function leaveOp() {
+      if (st.op && st.socket) st.socket.emit('leave_operation', { roomId: st.op.roomId, player: me.player });
+      st.op = null; st.participants = {}; save(); render();
+    }
+
+    function createOp() {
+      if (!screen.open() || !screen.targetId()) return toast('Abra a tela de ataque do alvo primeiro (Centro de Comando › Atacar).', true);
+      const val = (panelEl() && panelEl().querySelector('[data-ac=impact]') || {}).value || '';
+      const impactTime = parseImpact(val);
+      if (!impactTime) return toast('Indique o horário de impacto (HH:MM:SS do servidor) ou "+minutos".', true);
+      if (impactTime <= clock.now() + 60000) return toast('O impacto tem de ser pelo menos 1 minuto no futuro.', true);
+      st.socket.emit('create_operation', {
+        targetId: screen.targetId(), targetName: screen.targetName(), impactTime, attackType: 0,
+        allianceId: me.allianceId, realm: me.realm, creator: me.player,
+      });
+    }
+
+    // "21:45:00" (hora do servidor do jogo) ou "+15" (minutos a partir de agora)
+    function parseImpact(v) {
+      v = String(v).trim();
+      const plus = v.match(/^\+\s*(\d+(?:[.,]\d+)?)$/);
+      if (plus) return Math.round(clock.now() + parseFloat(plus[1].replace(',', '.')) * 60000);
+      const m = v.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+      if (!m) return null;
+      // o relógio do jogo pode estar noutro fuso: calcula pela diferença face ao relógio do jogo
+      const gc = IO.game.gameClock();
+      const base = clock.now();
+      const target = (+m[1]) * 3600 + (+m[2]) * 60 + (+(m[3] || 0));
+      let nowSec;
+      if (gc) { const g = gc.split(':').map(Number); nowSec = g[0] * 3600 + g[1] * 60 + g[2]; } else { const d = new Date(base); nowSec = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds(); }
+      let diff = target - nowSec;
+      if (diff <= 0) diff += 86400;
+      return base + diff * 1000;
+    }
+
+    // Envia ao servidor o estado deste jogador na operação (tempo de marcha, hora de envio).
+    let lastReport = '';
+    function report() {
+      if (!st.op || !st.socket) return;
+      const travelMs = screen.open() && screen.targetId() === String(st.op.targetId) ? screen.travelMs() : null;
+      const p = {
+        roomId: st.op.roomId, player: me.player, province: screen.province(), travelMs,
+        sendAt: travelMs ? st.op.impactTime - travelMs : null, sent: st.sent,
+      };
+      const sig = JSON.stringify(p);
+      if (sig === lastReport) return;
+      lastReport = sig;
+      st.participants[me.player] = { ...p, updated: Date.now() };
+      st.socket.emit('participant_update', p);
+    }
+
+    // Ao clicar no botão do jogo, marca como enviado (só observa o clique do jogador).
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('.actions button[name="move"]');
+      if (!b || !st.op || screen.targetId() !== String(st.op.targetId)) return;
+      st.sent = true; report(); render();
+    }, true);
+
+    // ---------- avisos ----------
+    let audio = null;
+    function beep(freq, ms) {
+      try {
+        audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+        const o = audio.createOscillator(); const g = audio.createGain();
+        o.frequency.value = freq; o.connect(g); g.connect(audio.destination);
+        g.gain.setValueAtTime(0.15, audio.currentTime);
+        o.start(); o.stop(audio.currentTime + ms / 1000);
+      } catch (e) { /* sem áudio */ }
+    }
+
+    function toast(msg, err) {
+      const el = document.getElementById('io-ac-toast') || Object.assign(document.createElement('div'), { id: 'io-ac-toast' });
+      el.textContent = msg; el.className = err ? 'err' : '';
+      document.body.appendChild(el);
+      clearTimeout(toast.t); el.style.display = 'block';
+      toast.t = setTimeout(() => { el.style.display = 'none'; }, 5000);
+    }
+
+    // ---------- formato ----------
+    const hms = (ms) => {
+      const neg = ms < 0; ms = Math.abs(ms);
+      const s = Math.floor(ms / 1000);
+      const out = `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      return (neg ? '-' : '') + out;
+    };
+    // hora "do jogo" correspondente a um instante do servidor de sincronização
+    function gameTime(t) {
+      const gc = IO.game.gameClock();
+      if (!gc) return new Date(t).toLocaleTimeString('pt-BR');
+      const g = gc.split(':').map(Number);
+      const sec = ((g[0] * 3600 + g[1] * 60 + g[2]) + Math.round((t - clock.now()) / 1000)) % 86400;
+      const s = (sec + 86400) % 86400;
+      return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    }
+
+    // ---------- UI: aba no Centro de Comando ----------
+    IO.ui.injectStyles('io-ac-css', `
+      .io-ac { padding: 10px; font-size: 12px; }
+      .io-ac h3 { margin: 8px 0 6px; font-size: 13px; }
+      .io-ac table { width: 100%; border-collapse: collapse; margin: 4px 0 8px; }
+      .io-ac th, .io-ac td { padding: 3px 6px; border-bottom: 1px solid rgba(0,0,0,.15); text-align: left; }
+      .io-ac .big { font: bold 22px monospace; }
+      .io-ac .ok { color: #1b7d2b; font-weight: bold; } .io-ac .bad { color: #b3261e; }
+      .io-ac input { padding: 2px 4px; }
+      .io-ac .muted { color: #666; }
+      #io-ac-hud { position: fixed; right: 20px; top: 90px; z-index: 99999; background: rgba(20,18,14,.93); color: #f3e7c9;
+        border: 1px solid #b08a3e; border-radius: 6px; padding: 8px 12px; font: 12px sans-serif; min-width: 210px; }
+      #io-ac-hud.now { border-color: #ff5252; box-shadow: 0 0 12px #ff5252; }
+      #io-ac-hud .big { font: bold 24px monospace; color: #ffd27a; }
+      #io-ac-hud ul { list-style: none; margin: 4px 0 0; padding: 0; }
+      #io-ac-hud li.ok { color: #7ee08a; } #io-ac-hud li.bad { color: #ff8a80; }
+      #io-ac-toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); z-index: 100000; display: none;
+        background: #2e5c2e; color: #fff; padding: 8px 14px; border-radius: 4px; font: 13px sans-serif; }
+      #io-ac-toast.err { background: #8b1e1e; }
+    `);
+
+    const panelEl = () => document.querySelector('.io-ac[data-ac-panel]');
+
+    function ocWindow() {
+      for (const f of document.querySelectorAll('form[id^="window_info"]')) {
+        const fn = f.elements && f.elements.window_caller_function;
+        if (fn && fn.value === 'viewOperationCenter') return document.getElementById('messagebox' + f.id.replace('window_info', ''));
+      }
+      return null;
+    }
+
+    function placeTab() {
+      const box = ocWindow();
+      const ul = box && box.querySelector(':scope > ul.tabstrip');
+      if (!ul || ul.querySelector('li.io-ac-tab')) return;
+      const last = ul.querySelector('li.last');
+      if (last) last.classList.remove('last');
+      const li = document.createElement('li');
+      li.className = 'io-ac-tab last';
+      li.innerHTML = `<a href="javascript:;" title="${TAB_TITLE}"><span>${TAB_TITLE}</span></a>`;
+      li.querySelector('a').addEventListener('click', () => {
+        ul.querySelectorAll('li').forEach((x) => x.classList.remove('active', 'postactive'));
+        li.classList.add('active');
+        const content = box.querySelector(':scope > .tabstrip-content');
+        if (content) content.innerHTML = '<div class="io-ac" data-ac-panel></div>';
+        render();
+      });
+      ul.appendChild(li);
+    }
+
+    function conditions() {
+      const op = st.op;
+      const travel = screen.travelMs();
+      return {
+        screen: screen.open(),
+        target: !!op && screen.targetId() === String(op.targetId),
+        troops: screen.hasTroops(),
+        time: !!op && !!travel && clock.now() + travel <= op.impactTime,
+      };
+    }
+
+    function renderPanel() {
+      const el = panelEl();
+      if (!el) return;
+      const keepImpact = (el.querySelector('[data-ac=impact]') || {}).value || '+10';
+      const keepCode = (el.querySelector('[data-ac=code]') || {}).value || '';
+      const conn = st.connected
+        ? `<span class="ok">Conectado</span> <span class="muted">(relógio ±${Math.round(clock.accuracy)} ms)</span>`
+        : '<span class="bad">A ligar ao servidor…</span>';
+      let html = `<div class="muted">Servidor: ${conn}${me.allianceId ? ` · aliança ${esc(me.allianceId)}` : ''}</div>`;
+      html += `<p class="muted">O módulo só coordena: cada jogador envia o próprio ataque. Quando chegar a sua hora, aparece o aviso e toca um som.</p>`;
+
+      if (st.op) {
+        const op = st.op;
+        const left = op.impactTime - clock.now();
+        html += `<h3>Operação ${esc(op.roomId)}</h3>
+          <table><tr><th>Alvo</th><td>${esc(op.targetName || '')} (${esc(op.targetId)})</td></tr>
+          <tr><th>Impacto (hora do jogo)</th><td>${gameTime(op.impactTime)}</td></tr>
+          <tr><th>Falta para o impacto</th><td class="big">${hms(left)}</td></tr>
+          <tr><th>Membros na sala</th><td>${op.memberCount || 1}</td></tr></table>
+          <h3>Participantes</h3>
+          <table><tr><th>Jogador</th><th>Província</th><th>Marcha</th><th>Enviar às</th><th>Estado</th></tr>
+          ${Object.values(st.participants).map((p) => `<tr><td>${esc(p.player)}</td><td>${esc(p.province || '')}</td>
+            <td>${p.travelMs ? hms(p.travelMs) : '<span class="muted">—</span>'}</td>
+            <td>${p.sendAt ? gameTime(p.sendAt) : '<span class="muted">abra a tela de ataque</span>'}</td>
+            <td>${p.sent ? '<span class="ok">enviado</span>' : (p.sendAt && p.sendAt < clock.now() ? '<span class="bad">atrasado</span>' : 'à espera')}</td></tr>`).join('')
+            || '<tr><td colspan="5" class="muted">Sem dados ainda.</td></tr>'}
+          </table>
+          ${st.allianceSupport ? '' : '<p class="muted">A lista completa de participantes depende da extensão de aliança no servidor.</p>'}
+          <button type="button" data-ac="leave">Sair da operação</button>`;
+      } else {
+        html += `<h3>Nova operação</h3>
+          <p>Abra a tela de ataque do alvo (aba <b>Atacar</b>) e defina o horário de impacto:</p>
+          <p><input data-ac="impact" value="${esc(keepImpact)}" size="10"> <span class="muted">HH:MM:SS do jogo, ou +minutos (ex.: +15)</span>
+          <button type="button" data-ac="create">Criar operação</button></p>
+          <h3>Entrar por código</h3>
+          <p><input data-ac="code" value="${esc(keepCode)}" placeholder="OP-XXXXXX" size="12"> <button type="button" data-ac="join">Entrar</button></p>`;
+      }
+
+      if (me.allianceId) {
+        html += '<h3>Aliança</h3>';
+        if (!st.allianceSupport) {
+          html += '<p class="muted">O servidor ainda não tem a extensão de aliança, por isso as operações têm de ser partilhadas por código.</p>';
+        } else {
+          html += `<p>Com o módulo ativo agora: ${st.allianceOnline.map((p) => esc(p.player || p)).join(', ') || '<span class="muted">ninguém</span>'}</p>
+            <table><tr><th>Operação</th><th>Alvo</th><th>Impacto</th><th>Criada por</th><th>Membros</th><th></th></tr>
+            ${st.allianceOps.map((o) => `<tr><td>${esc(o.roomId)}</td><td>${esc(o.targetName || o.targetId)}</td><td>${gameTime(o.impactTime)}</td>
+              <td>${esc(o.creator || '')}</td><td>${o.memberCount || 1}</td>
+              <td>${st.op && st.op.roomId === o.roomId ? '<span class="ok">nesta</span>' : `<button type="button" data-ac-go="${esc(o.roomId)}">Vou junto</button>`}</td></tr>`).join('')
+              || '<tr><td colspan="6" class="muted">Nenhuma operação aberta.</td></tr>'}</table>`;
+        }
+      }
+      el.innerHTML = html;
+    }
+
+    function renderHud() {
+      let hud = document.getElementById('io-ac-hud');
+      if (!st.op) { if (hud) hud.remove(); return; }
+      if (!hud) { hud = document.createElement('div'); hud.id = 'io-ac-hud'; document.body.appendChild(hud); }
+      const c = conditions();
+      const travel = c.target ? screen.travelMs() : null;
+      const sendAt = travel ? st.op.impactTime - travel : null;
+      const left = sendAt ? sendAt - clock.now() : null;
+      hud.classList.toggle('now', left != null && left <= 0 && left > -10000 && !st.sent);
+      const li = (ok, t) => `<li class="${ok ? 'ok' : 'bad'}">${ok ? '✔' : '✘'} ${t}</li>`;
+      hud.innerHTML = `<b>⚔ ${esc(st.op.roomId)}</b> · ${esc(st.op.targetName || st.op.targetId)}<br>
+        ${st.sent ? '<span style="color:#7ee08a">Ataque enviado ✔</span>'
+          : left == null ? '<span class="muted">Abra a tela de ataque do alvo para ver a sua hora de envio.</span>'
+          : `Envie às <b>${gameTime(sendAt)}</b><div class="big">${left > 0 ? hms(left) : 'ENVIE AGORA'}</div>`}
+        <ul>${li(c.screen, 'Tela de ataque aberta')}${li(c.target, 'Alvo correto')}${li(c.troops, 'Tropas selecionadas')}${li(c.time, 'Ainda dá tempo')}</ul>`;
+
+      // avisos sonoros a 30 s, 10 s e na hora (apenas avisam; não clicam em nada)
+      if (left != null && !st.sent) {
+        [[30000, 660, 150], [10000, 880, 200], [0, 1200, 600]].forEach(([at, f, ms]) => {
+          if (left <= at && left > at - 2000 && !st.alerted[at]) { st.alerted[at] = true; beep(f, ms); }
+        });
+      }
+    }
+
+    function render() { renderPanel(); renderHud(); }
+
+    document.addEventListener('click', (e) => {
+      const t = e.target;
+      if (!t.closest || !t.closest('.io-ac')) return;
+      const act = t.getAttribute('data-ac');
+      if (act === 'create') createOp();
+      else if (act === 'join') { const v = (panelEl().querySelector('[data-ac=code]').value || '').trim().toUpperCase(); if (v) st.socket.emit('join_operation', { roomId: v }); }
+      else if (act === 'leave') leaveOp();
+      const go = t.getAttribute('data-ac-go');
+      if (go) st.socket.emit('join_operation', { roomId: go });
+    });
+
+    // ---------- ciclo ----------
+    let tick = 0;
+    setInterval(() => {
+      placeTab();
+      if (st.op && st.op.impactTime < clock.now() - 60000) leaveOp();
+      renderHud();
+      if (++tick % 4 === 0) { report(); { const a = document.activeElement; if (!(a && a.tagName === 'INPUT' && a.closest('.io-ac'))) renderPanel(); } }
+    }, 250);
+
+    connect();
+  },
+});
