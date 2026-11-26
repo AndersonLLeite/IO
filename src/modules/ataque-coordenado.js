@@ -118,6 +118,11 @@ IO.register({
         if (d.by !== me.player) toast(`${d.by || 'O criador'} enviou o 1º ataque: batida fixada às ${gameTime(d.impactTime)}. A sua hora de envio foi recalculada.`);
         lastReport = ''; report(); render();
       });
+      s.on('operation_closed', (d) => {
+        if (!st.op || d.roomId !== st.op.roomId) return;
+        dropOp();
+        toast(d.message || 'A operação foi encerrada.');
+      });
       s.on('operation_expired', () => { leaveOp(); toast('A operação expirou no servidor.'); });
       s.on('error_message', (e) => toast(`Servidor: ${e.message}`, true));
 
@@ -149,9 +154,14 @@ IO.register({
       render();
     }
 
-    function leaveOp() {
+    // limpa a operação só deste lado (sem avisar o servidor)
+    function dropOp() { st.op = null; st.participants = {}; st.sent = false; st.hit = null; save(); render(); }
+
+    function leaveOp(ask) {
+      if (ask && st.op && st.op.creator === me.player
+        && !window.confirm('Você criou esta operação. Ao sair, ela é encerrada para todos os participantes. Continuar?')) return;
       if (st.op && st.socket) st.socket.emit('leave_operation', { roomId: st.op.roomId, player: me.player });
-      st.op = null; st.participants = {}; save(); render();
+      dropOp();
     }
 
     function createOp() {
@@ -464,17 +474,17 @@ IO.register({
       const act = t.getAttribute('data-ac');
       if (act === 'create') createOp();
       else if (act === 'join') { const v = (panelEl().querySelector('[data-ac=code]').value || '').trim().toUpperCase(); if (v) st.socket.emit('join_operation', { roomId: v }); }
-      else if (act === 'leave') leaveOp();
+      else if (act === 'leave') leaveOp(true);
       else if (act === 'again') { st.sent = false; st.alerted = {}; report(); render(); }
       const go = t.getAttribute('data-ac-go');
-      if (go) { if (st.op && st.op.roomId !== go) leaveOp(); st.socket.emit('join_operation', { roomId: go }); }
+      if (go) { if (st.op && st.op.roomId !== go) { const was = st.op; leaveOp(true); if (st.op === was) return; } st.socket.emit('join_operation', { roomId: go }); }
     });
 
     // ---------- ciclo ----------
     let tick = 0;
     setInterval(() => {
       placeSection();
-      if (st.op && st.op.impactTime < clock.now() - 60000) leaveOp();
+      if (st.op && st.op.impactTime < clock.now() - 3000) dropOp(); // o servidor encerra no impacto
       renderHud();
       if (++tick % 4 === 0) { report(); { const a = document.activeElement; if (!(a && a.tagName === 'INPUT' && a.closest('.io-ac'))) renderPanel(); } }
     }, 250);
