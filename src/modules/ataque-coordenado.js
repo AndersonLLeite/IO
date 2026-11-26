@@ -398,7 +398,7 @@ IO.register({
       else if (act === 'join') { const v = (panelEl().querySelector('[data-ac=code]').value || '').trim().toUpperCase(); if (v) st.socket.emit('join_operation', { roomId: v }); }
       else if (act === 'leave') leaveOp();
       const go = t.getAttribute('data-ac-go');
-      if (go) st.socket.emit('join_operation', { roomId: go });
+      if (go) { if (st.op && st.op.roomId !== go) leaveOp(); st.socket.emit('join_operation', { roomId: go }); }
     });
 
     // ---------- ciclo ----------
