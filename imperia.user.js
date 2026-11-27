@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Imperia Suite
 // @namespace    imperia-scripts
-// @version      2.17.0
+// @version      2.18.0
 // @description  Carregador das ferramentas do Imperia Online (resumo de treinos, calculadora de marcha, radar do mapa, panorama da aliança e ataque coordenado).
 // @author       AndersonLLeite
 // @match        https://*.imperiaonline.org/imperia/game_v5/game/*
@@ -13,12 +13,12 @@
 // Os módulos são fixados por commit: o Tampermonkey guarda @require em cache,
 // e um link fixo garante que a versão baixada é exatamente a desta versão do carregador.
 // @require      https://cdn.socket.io/4.7.5/socket.io.min.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/fddb4ace34cdf6e05436cfdd3b821a4a8544520f/src/core.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/fddb4ace34cdf6e05436cfdd3b821a4a8544520f/src/modules/soldados-treino.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/fddb4ace34cdf6e05436cfdd3b821a4a8544520f/src/modules/calculadora-marcha.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/fddb4ace34cdf6e05436cfdd3b821a4a8544520f/src/modules/radar-mapa.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/fddb4ace34cdf6e05436cfdd3b821a4a8544520f/src/modules/alianca-panorama.js
-// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/fddb4ace34cdf6e05436cfdd3b821a4a8544520f/src/modules/ataque-coordenado.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/d03e254c8bf90ce3f05660ee4166cb1b3d73cc6b/src/core.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/d03e254c8bf90ce3f05660ee4166cb1b3d73cc6b/src/modules/soldados-treino.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/d03e254c8bf90ce3f05660ee4166cb1b3d73cc6b/src/modules/calculadora-marcha.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/d03e254c8bf90ce3f05660ee4166cb1b3d73cc6b/src/modules/radar-mapa.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/d03e254c8bf90ce3f05660ee4166cb1b3d73cc6b/src/modules/alianca-panorama.js
+// @require      https://raw.githubusercontent.com/AndersonLLeite/IO/d03e254c8bf90ce3f05660ee4166cb1b3d73cc6b/src/modules/ataque-coordenado.js
 // ==/UserScript==
 
 (function () {
