@@ -174,11 +174,14 @@ IO.register({
     }
 
     // limpa a operação só deste lado (sem avisar o servidor)
-    function dropOp() { st.op = null; st.participants = {}; st.attacks = []; save(); render(); }
+    function dropOp() { st.op = null; st.participants = {}; st.attacks = []; st.confirmLeave = false; save(); render(); }
 
     function leaveOp(ask) {
-      if (ask && st.op && st.op.creator === me.player
-        && !window.confirm('Você criou esta operação. Ao sair, ela é encerrada para todos os participantes. Continuar?')) return;
+      if (ask && st.op && st.op.creator === me.player && !st.confirmLeave) {
+        st.confirmLeave = true; render();
+        return;
+      }
+      st.confirmLeave = false;
       if (st.op && st.socket) st.socket.emit('leave_operation', { roomId: st.op.roomId, player: me.player });
       dropOp();
     }
@@ -453,7 +456,10 @@ IO.register({
           }).join('') || '<tr><td colspan="7" class="muted">Nenhum ataque enviado ainda.</td></tr>'}
           </table>
           ${st.allianceSupport ? '' : '<p class="muted">A lista completa de participantes depende da extensão de aliança no servidor.</p>'}
-          <button type="button" data-ac="leave">Sair da operação</button>`;
+          ${st.confirmLeave
+            ? `<p class="bad"><b>Você criou esta operação: ao sair, ela é encerrada para todos.</b></p>
+               <button type="button" data-ac="leave-yes">Sim, encerrar a operação</button> <button type="button" data-ac="leave-no">Cancelar</button>`
+            : '<button type="button" data-ac="leave">Sair da operação</button>'}`;
       } else {
         html += `<h3>Nova operação</h3>
           <p>Escolha o alvo nesta tela e defina o horário de impacto:</p>
@@ -529,9 +535,12 @@ IO.register({
       if (act === 'create') createOp();
       else if (act === 'join') { const v = (panelEl().querySelector('[data-ac=code]').value || '').trim().toUpperCase(); if (v) st.socket.emit('join_operation', { roomId: v }); }
       else if (act === 'leave') leaveOp(true);
+      else if (act === 'leave-yes') { st.confirmLeave = true; leaveOp(true); }
+      else if (act === 'leave-no') { st.confirmLeave = false; render(); }
       if (t.name === 'io-ac-type') { try { localStorage.setItem(TYPE_KEY, t.value); } catch (err) { /* ignorado */ } }
       const go = t.getAttribute('data-ac-go');
       if (go) { if (st.op && st.op.roomId !== go) { const was = st.op; leaveOp(true); if (st.op === was) return; } st.socket.emit('join_operation', { roomId: go }); }
+      e.stopPropagation();
     });
 
     // ---------- ciclo ----------
