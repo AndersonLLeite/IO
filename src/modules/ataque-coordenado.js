@@ -196,7 +196,7 @@ IO.register({
       if (!impactTime) return toast('Indique a hora da batida (HH:MM:SS do jogo) ou "+minutos" até o seu ataque sair.', true);
       if (impactTime <= clock.now() + 60000) return toast('O impacto tem de ser pelo menos 1 minuto no futuro.', true);
       st.socket.emit('create_operation', {
-        targetId: screen.targetId(), targetName: screen.targetName(), impactTime, attackType: selectedType(),
+        targetId: screen.targetId(), targetName: screen.targetName(), impactTime, attackType: 1,
         allianceId: me.allianceId, realm: me.realm, creator: me.player,
         // saída do ataque do criador: serve de referência para quem tem o mesmo tempo de ida
         departAt: travel ? impactTime - travel : null, creatorTravelMs: travel || null,
@@ -232,6 +232,7 @@ IO.register({
         roomId: st.op.roomId, player: me.player, province: travelMs ? screen.province() : '', travelMs,
         sendAt: travelMs ? st.op.impactTime - travelMs : null,
         ready: c.screen && c.target && c.troops && c.time,
+        plannedType: selectedType(),
       };
       const sig = JSON.stringify(p);
       if (sig === lastReport) return;
@@ -245,14 +246,14 @@ IO.register({
       const b = e.target.closest && e.target.closest('.actions button[name="move"]');
       if (!b || !st.op || screen.targetId() !== String(st.op.targetId)) return;
       const type = [...document.querySelectorAll('.actions button[name="move"]')].indexOf(b); // 0 Pilhagem, 1 Cerco, 2 Campal
-      watchConfirmation({ clickedAt: clock.now(), travelMs: screen.travelMs(), province: screen.province(), attackType: type });
+      watchConfirmation({ clickedAt: clock.now(), travelMs: screen.travelMs(), province: screen.province(), attackType: type, plannedType: selectedType() });
     }, true);
 
     // O jogo fecha o Centro de Comando e abre "As minhas missões" com
     // "A ordem de ataque foi aceite" e "vai chegar ao inimigo em HH:MM:SS".
     // Só marca como enviado quando essa confirmação aparece; a batida vem dela
     // (já inclui o coeficiente de velocidade), com o tempo de ida como recurso.
-    function watchConfirmation({ clickedAt, travelMs, province, attackType }) {
+    function watchConfirmation({ clickedAt, travelMs, province, attackType, plannedType }) {
       const t0 = Date.now();
       const read = () => [...document.querySelectorAll('.messageboxClass')].map((b) => b.textContent).join(' ').replace(/\s+/g, ' ');
       const before = read(); // uma janela de missões antiga não pode contar como confirmação nova
@@ -266,7 +267,7 @@ IO.register({
           const dur = m ? ((+(m[1] || 0)) * 86400 + (+m[2]) * 3600 + (+m[3]) * 60 + (+m[4])) * 1000 : travelMs;
           if (!st.op) return;
           const atk = {
-            roomId: st.op.roomId, id: `${me.player}-${clickedAt}`, player: me.player, province, attackType,
+            roomId: st.op.roomId, id: `${me.player}-${clickedAt}`, player: me.player, province, attackType, plannedType,
             travelMs: dur || null, sentAt: clickedAt, arrivalAt: dur ? clickedAt + dur : null,
           };
           st.attacks.push(atk);
@@ -424,10 +425,12 @@ IO.register({
       if (st.op) {
         const op = st.op;
         const left = op.impactTime - clock.now();
-        html += `<div data-ac-me class="io-ac-me"></div>
+        html += `<p><b>Tipo do próximo ataque:</b>
+            ${[1, 2, 0].map((v) => `<label style="margin-right:10px"><input type="radio" name="io-ac-type" value="${v}" ${keepType === v ? 'checked' : ''}> ${TYPES[v]}</label>`).join('')}
+            <span class="muted">(use o botão correspondente do jogo)</span></p>
+          <div data-ac-me class="io-ac-me"></div>
           <h3>Operação ${esc(op.roomId)}</h3>
           <table><tr><th>Alvo</th><td>${esc(op.targetName || '')} (${esc(op.targetId)})</td></tr>
-          <tr><th>Tipo de ataque</th><td><b>${TYPES[op.attackType] || '—'}</b></td></tr>
           <tr><th>Impacto (hora do jogo)</th><td>${gameTime(op.impactTime)} ${op.impactLocked ? `<span class="ok">batida do 1º ataque de ${esc(op.creator || 'criador')}</span>` : '<span class="muted">previsto; fica fixo quando o criador enviar</span>'}</td></tr>
           ${op.departAt ? `<tr><th>Saída do ataque de ${esc(op.creator || 'criador')}</th><td><b>${gameTime(op.departAt)}</b>${op.creatorTravelMs ? ` · tempo de ida ${hms(op.creatorTravelMs)}` : ''}
             <span class="muted">${op.impactLocked ? '(enviado)' : '(previsto)'} · quem tem o mesmo tempo de ida envia junto</span></td></tr>` : ''}
@@ -437,19 +440,19 @@ IO.register({
             : `<tr><th>Falta para o impacto</th><td class="big">${hms(left)}</td></tr>`}
           <tr><th>Membros na sala</th><td>${op.memberCount || 1}</td></tr></table>
           <h3>A preparar</h3>
-          <table><tr><th>Jogador</th><th>De</th><th>Marcha</th><th>Enviar às</th><th>Estado</th></tr>
-          ${Object.values(st.participants).map((p) => `<tr><td>${esc(p.player)}</td><td>${esc(p.province || '')}</td>
+          <table><tr><th>Jogador</th><th>De</th><th>Tipo</th><th>Marcha</th><th>Enviar às</th><th>Estado</th></tr>
+          ${Object.values(st.participants).map((p) => `<tr><td>${esc(p.player)}</td><td>${esc(p.province || '')}</td><td>${TYPES[p.plannedType] || '—'}</td>
             <td>${p.travelMs ? hms(p.travelMs) : '<span class="muted">—</span>'}</td>
             <td>${p.sendAt ? gameTime(p.sendAt) : '<span class="muted">—</span>'}</td>
             <td>${prepState(p)}</td></tr>`).join('')
-            || '<tr><td colspan="5" class="muted">Ninguém ainda.</td></tr>'}
+            || '<tr><td colspan="6" class="muted">Ninguém ainda.</td></tr>'}
           </table>
           <h3>Ataques enviados (${st.attacks.length})</h3>
           <table><tr><th>Jogador</th><th>De</th><th>Tipo</th><th>Saída</th><th>Batida</th><th>Diferença</th><th>Estado</th></tr>
           ${[...st.attacks].sort((x, y) => (x.arrivalAt || 0) - (y.arrivalAt || 0)).map((x) => {
             const d = x.arrivalAt ? x.arrivalAt - op.impactTime : null;
             return `<tr><td>${esc(x.player)}</td><td>${esc(x.province || '?')}</td>
-              <td>${TYPES[x.attackType] || '?'}${x.attackType !== op.attackType ? ' <span class="bad">(diferente)</span>' : ''}</td>
+              <td>${TYPES[x.attackType] || '?'}${x.plannedType != null && x.plannedType !== x.attackType ? ` <span class="bad">(marcou ${TYPES[x.plannedType]})</span>` : ''}</td>
               <td>${gameTime(x.sentAt)}</td><td><b>${x.arrivalAt ? gameTime(x.arrivalAt) : '?'}</b></td>
               <td>${d == null ? '—' : `<span class="${Math.abs(d) <= 1000 ? 'ok' : 'bad'}">${d >= 0 ? '+' : '-'}${hms(Math.abs(d))}</span>`}</td>
               <td>${x.arrivalAt && x.arrivalAt <= clock.now() ? 'bateu' : 'a caminho'}</td></tr>`;
@@ -463,8 +466,6 @@ IO.register({
       } else {
         html += `<h3>Nova operação</h3>
           <p>Escolha o alvo nesta tela e defina o horário de impacto:</p>
-          <p><b>Tipo de ataque:</b>
-            ${[1, 2, 0].map((v) => `<label style="margin-right:10px"><input type="radio" name="io-ac-type" value="${v}" ${keepType === v ? 'checked' : ''}> ${TYPES[v]}</label>`).join('')}</p>
           <p><input data-ac="impact" value="${esc(keepImpact)}" size="10"> <span class="muted">hora da batida (HH:MM:SS do jogo) ou +minutos até o seu ataque sair (ex.: +15)</span>
           <button type="button" data-ac="create">Criar operação</button></p>
           <h3>Entrar por código</h3>
@@ -510,7 +511,7 @@ IO.register({
       const mine = st.attacks.filter((x) => x.player === me.player);
       const li = (ok, t) => `<li class="${ok ? 'ok' : 'bad'}">${ok ? '✔' : '✘'} ${t}</li>`;
       hud.innerHTML = `<b>⚔ ${esc(st.op.roomId)}</b> · ${esc(st.op.targetName || st.op.targetId)}<br>
-        Tipo combinado: <b>${TYPES[st.op.attackType] || '—'}</b>${mine.length ? ` · <span style="color:#7ee08a">${mine.length} ataque(s) seu(s) enviado(s)</span>` : ''}<br>
+        Próximo ataque: <b>${TYPES[selectedType()] || '—'}</b>${mine.length ? ` · <span style="color:#7ee08a">${mine.length} ataque(s) seu(s) enviado(s)</span>` : ''}<br>
         ${left == null ? '<span class="muted">Abra a tela de ataque do alvo para ver a sua hora de envio.</span>'
           : `${st.op.creatorTravelMs && Math.abs(travel - st.op.creatorTravelMs) <= 1000 && st.op.creator !== me.player ? `<span style="color:#7ee08a">Mesmo tempo de ida de ${esc(st.op.creator)}: envie junto com ele.</span><br>` : ''}Envie às <b>${gameTime(sendAt)}</b><div class="big">${left > 0 ? hms(left) : 'ENVIE AGORA'}</div>`}
         <ul>${li(c.screen, 'Tela de ataque aberta')}${li(c.target, 'Alvo correto')}${li(c.troops, 'Tropas selecionadas')}${li(c.time, 'Ainda dá tempo')}</ul>`;
@@ -537,7 +538,7 @@ IO.register({
       else if (act === 'leave') leaveOp(true);
       else if (act === 'leave-yes') { st.confirmLeave = true; leaveOp(true); }
       else if (act === 'leave-no') { st.confirmLeave = false; render(); }
-      if (t.name === 'io-ac-type') { try { localStorage.setItem(TYPE_KEY, t.value); } catch (err) { /* ignorado */ } }
+      if (t.name === 'io-ac-type') { try { localStorage.setItem(TYPE_KEY, t.value); } catch (err) { /* ignorado */ } report(); renderHud(); }
       const go = t.getAttribute('data-ac-go');
       if (go) { if (st.op && st.op.roomId !== go) { const was = st.op; leaveOp(true); if (st.op === was) return; } st.socket.emit('join_operation', { roomId: go }); }
       e.stopPropagation();
